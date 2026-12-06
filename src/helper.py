@@ -571,6 +571,9 @@ def cmd_install_service_rule(args):
     if not USERNAME_RE.match(user):
         fail(f"Refusing unusual username: {user!r}")
     os.makedirs(POLKIT_RULES_DIR, exist_ok=True)
+    # polkit ships this directory 0755; enforce it so an odd umask or a
+    # pre-existing 0750 cannot hide the rule from the unprivileged app.
+    os.chmod(POLKIT_RULES_DIR, 0o755)
     atomic_write(POLKIT_RULE_FILE, SERVICE_RULE_TEMPLATE.replace("__USER__", user))
     print(f"Installed polkit rule for {user}: passwordless start/stop/restart/"
           "reload of the LocalStack services")

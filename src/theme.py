@@ -7,11 +7,11 @@ sizes are derived from the font metrics, so the layout still holds together on
 HiDPI screens.
 """
 
-import json
-import os
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
+
+from src import settings
 
 # --------------------------------------------------------------------------
 # Palettes
@@ -99,35 +99,15 @@ MONO_FONTS = (
 )
 
 
-def _settings_path() -> str:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "localstack", "settings.json")
-
-
 def load_preference() -> str:
     """Return the stored theme name, defaulting to light."""
-    try:
-        with open(_settings_path(), encoding="utf-8") as f:
-            mode = json.load(f).get("theme", "light")
-    except (OSError, ValueError):
-        return "light"
+    mode = settings.load().get("theme", "light")
     return mode if mode in PALETTES else "light"
 
 
 def save_preference(mode: str) -> None:
     """Persist the theme choice, ignoring failures (read-only home etc.)."""
-    path = _settings_path()
-    try:
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        data = {}
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        data["theme"] = mode
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except (OSError, ValueError):
-        pass
+    settings.save({"theme": mode})
 
 
 class ThemeManager:

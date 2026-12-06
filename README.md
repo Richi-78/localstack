@@ -14,7 +14,11 @@ A **XAMPP-like local web development environment manager** for Fedora and Arch-f
 - **➕ Project Wizard** — Create projects with a simple form
 - **🌐 Virtual Hosts** — Automatically creates Apache virtual host configs
 - **🐘 Database Support** — Choose MySQL or SQLite per project
-- **🔧 Service Manager** — Start/stop/restart Apache, MySQL, PHP-FPM
+- **🔧 Service Manager** — Start/stop/restart Apache, MySQL, PHP-FPM, plus
+  "Start all" / "Stop all" for the whole stack
+- **▶ Stack session** — Services start when LocalStack launches and can be
+  stopped when it quits; a one-time polkit rule makes start/stop/restart
+  password-free, so no daemon runs unless you need it
 - **📁 Project Dashboard** — List, open, and manage all your projects
 - **🎨 Light & dark theme** — Card-based interface with a sidebar, status
   badges and notifications; the choice is remembered between runs
@@ -37,6 +41,19 @@ sudo pacman -S python tk polkit
 cd localstack
 ./localstack
 ```
+
+### Add it to your application launcher (optional)
+
+```bash
+./install.sh            # per-user install: launcher entry + icon, no root needed
+./install.sh --uninstall
+```
+
+The installer copies the app to `~/.local/share/localstack/app`, generates
+the icon into `~/.local/share/icons/hicolor/` and writes
+`~/.local/share/applications/localstack.desktop`. Your projects and settings
+are untouched. Re-run `./install.sh` after changing the code to update the
+installed copy.
 
 **Run it as your normal user — never with `sudo`.** LocalStack refuses to start
 as root, on purpose. See [Privileges](#privileges) below.
@@ -87,9 +104,20 @@ password once per operation.
   MySQL database and user)
 
 ### 4. Services
-- Start/stop/restart Apache, MySQL, PHP-FPM
+- Start/stop/restart Apache, MySQL, PHP-FPM — individually or with
+  **Start all** / **Stop all**
 - Enable services to start on boot
 - See current status of each service
+- **Stack session**: with the default preferences, LocalStack starts any
+  stopped stack service when it launches and asks whether to stop them again
+  when it quits (both toggles live on the Services page)
+
+On the first auto-start, LocalStack offers to install a small polkit rule
+(`/etc/polkit-1/rules.d/50-localstack-services.rules`) that lets your user run
+`start`/`stop`/`restart`/`reload` on the LocalStack units only — no password
+prompt, ever again. If you decline, service control still works through the
+usual one-prompt-per-action helper. Enabling a service on boot always goes
+through the helper.
 
 ## Project Structure
 
@@ -98,7 +126,6 @@ localstack/
 ├── main.py              # Entry point
 ├── requirements.txt     # Python dependencies
 ├── README.md            # This file
-├── config/              # Configuration files (auto-created)
 └── src/
     ├── __init__.py
     ├── detector.py      # Package detection
@@ -106,6 +133,8 @@ localstack/
     ├── vhost_manager.py # Apache virtual host management
     ├── project_manager.py # Project creation & management
     ├── db_manager.py    # Database management
+    ├── services.py      # Stack session: start/stop, polkit rule, preferences
+    ├── settings.py      # User settings (~/.local/share/localstack/settings.json)
     ├── privileged.py    # Escalates to the helper via pkexec
     ├── helper.py        # The ONLY code that runs as root
     ├── theme.py         # Palettes, fonts and ttk widget styles
@@ -130,9 +159,14 @@ Only these are privileged:
 | Add/remove `/etc/hosts` entries | root-owned file |
 | Grant Apache traversal/write ACLs on project paths | other user's project directories |
 | `semanage fcontext` / `restorecon` / `setsebool` | SELinux policy |
-| `systemctl` on Apache, PHP-FPM, MariaDB/MySQL | system services |
+| `systemctl enable` on Apache, PHP-FPM, MariaDB/MySQL | system services |
 | `dnf` / `pacman` install | package management |
 | Reading `/var/log/httpd/*` | root-readable only |
+
+Starting, stopping, restarting and reloading the stack services does **not**
+need root once the one-time polkit rule is installed: `systemctl` runs
+directly as your user and polkit authorizes exactly those units and verbs.
+Until then (or for `enable`), the helper is used as before.
 
 The helper validates every argument it receives — hostnames and project names
 against strict patterns, systemd units against an allowlist — because it is
@@ -163,7 +197,9 @@ Two concrete failures, both of which this project hit:
 ## Configuration
 
 Projects are stored in `~/.local/share/localstack/projects.json` (mode `0600` —
-it holds generated database passwords). A store left behind at
+it holds generated database passwords). User preferences (theme, auto-start
+and auto-stop of services) live in `~/.local/share/localstack/settings.json`.
+A store left behind at
 `/var/lib/localstack/` or in `/root` by an older version is migrated on first run.
 
 Virtual host configs are created under `/etc/httpd/conf.d/` on Fedora and
@@ -214,6 +250,10 @@ sudo ausearch -m avc -ts recent  # see what was actually denied
 ### MySQL connection fails
 1. Make sure MariaDB/MySQL is running (`mariadb` on Arch, `mysqld` on Fedora).
 2. Check credentials in the project folder's `db-test.php`
+
+> **Note:** `db-test.php` contains the project's database password in clear
+> text. Never commit it to a repository — add it to your project's
+> `.gitignore`.
 
 ### Authentication dialog never appears
 You need a polkit agent running. On a bare WM, install one

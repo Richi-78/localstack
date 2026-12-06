@@ -34,6 +34,27 @@ except ModuleNotFoundError:  # helper invoked directly by pkexec
 ALLOWED_UNITS = {"httpd", "php-fpm", "mysqld", "mariadb"}
 ALLOWED_ACTIONS = {"start", "stop", "restart", "reload", "enable", "disable"}
 
+# One-time rule that lets a single user control the stack units without a
+# password prompt. Kept deliberately narrow: one user, four units, four verbs.
+POLKIT_RULES_DIR = "/etc/polkit-1/rules.d"
+POLKIT_RULE_FILE = os.path.join(POLKIT_RULES_DIR, "50-localstack-services.rules")
+USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]*\$?$")
+
+SERVICE_RULE_TEMPLATE = """// Installed by LocalStack.
+// Lets one user control the local web stack without a password prompt.
+// Deliberately narrow: one user, four units, four verbs.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "__USER__" &&
+        ["httpd.service", "php-fpm.service", "mariadb.service", "mysqld.service"]
+            .indexOf(action.lookup("unit")) !== -1 &&
+        ["start", "stop", "restart", "reload"]
+            .indexOf(action.lookup("verb")) !== -1) {
+        return polkit.Result.YES;
+    }
+});
+"""
+
 VHOSTS_DIR = apache_config_dir()
 HOSTS_FILE = "/etc/hosts"
 CONFIG_PREFIX = "localstack_"
@@ -527,6 +548,44 @@ def cmd_service(args):
     return 0
 
 
+def _invoking_user() -> str:
+    """The unprivileged user that triggered this pkexec/sudo call."""
+    import pwd
+    for var in ("PKEXEC_UID", "SUDO_UID"):
+        raw = os.environ.get(var)
+        if not raw:
+            continue
+        try:
+            user = pwd.getpwuid(int(raw)).pw_name
+        except (ValueError, KeyError, OverflowError):
+            fail(f"Cannot resolve {var}={raw!r} to a user")
+        if user == "root":
+            fail("Refusing to install a service rule for root")
+        return user
+    fail("Cannot determine the invoking user (PKEXEC_UID/SUDO_UID missing)")
+
+
+def cmd_install_service_rule(args):
+    """Write the narrow polkit rule that makes service control password-free."""
+    user = _invoking_user()
+    if not USERNAME_RE.match(user):
+        fail(f"Refusing unusual username: {user!r}")
+    os.makedirs(POLKIT_RULES_DIR, exist_ok=True)
+    atomic_write(POLKIT_RULE_FILE, SERVICE_RULE_TEMPLATE.replace("__USER__", user))
+    print(f"Installed polkit rule for {user}: passwordless start/stop/restart/"
+          "reload of the LocalStack services")
+    return 0
+
+
+def cmd_remove_service_rule(args):
+    if not os.path.exists(POLKIT_RULE_FILE):
+        print("No LocalStack polkit rule installed")
+        return 0
+    os.unlink(POLKIT_RULE_FILE)
+    print("Removed the LocalStack polkit rule")
+    return 0
+
+
 def _enable_arch_php_extensions():
     """Load installed split PHP modules; Arch packages do not enable them."""
     if not is_arch() or not shutil.which("php"):
@@ -858,6 +917,12 @@ def build_parser():
     s.add_argument("--action", required=True)
     s.add_argument("--unit", required=True)
     s.set_defaults(func=cmd_service)
+
+    s = sub.add_parser("install-service-rule")
+    s.set_defaults(func=cmd_install_service_rule)
+
+    s = sub.add_parser("remove-service-rule")
+    s.set_defaults(func=cmd_remove_service_rule)
 
     s = sub.add_parser("install-packages")
     s.add_argument("packages", nargs="+")

@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from src import privileged
+from src import privileged, services
 from src.privileged import PrivilegeError
 from src.platform_info import apache_config_dir
 
@@ -357,11 +357,9 @@ class VHostManager:
 
     @classmethod
     def _service(cls, action: str, unit: str = "httpd") -> tuple[bool, str]:
-        try:
-            ok, out, err = privileged.run(["service", "--action", action, "--unit", unit])
-        except PrivilegeError as exc:
-            return False, str(exc)
-        return ok, out if ok else (err or f"systemctl {action} {unit} failed")
+        # Password-free when the one-time polkit rule is installed;
+        # otherwise falls back to the privileged helper.
+        return services.control(action, unit)
 
     @classmethod
     def test_vhost_syntax(cls) -> tuple[bool, str]:

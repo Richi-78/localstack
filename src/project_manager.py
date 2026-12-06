@@ -470,11 +470,11 @@ RewriteRule . index.php [L]
 
     @classmethod
     def _generate_password(cls, length: int = 16) -> str:
-        """Generate a random password."""
-        import random
+        """Generate a cryptographically secure random password."""
+        import secrets
         import string
         chars = string.ascii_letters + string.digits + "!@#$%^&*"
-        return ''.join(random.choice(chars) for _ in range(length))
+        return ''.join(secrets.choice(chars) for _ in range(length))
 
     @classmethod
     def _xdg_open(cls, target: str) -> bool:

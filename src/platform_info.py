@@ -33,7 +33,7 @@ def apache_config_file(name: str) -> str:
 
 
 def log_dir() -> str:
-    return "/var/log/httpd" if is_arch() else "/var/log/httpd"
+    return "/var/log/httpd"
 
 
 def php_fpm_socket() -> str:

@@ -8,7 +8,7 @@ identifier is validated before root runs the SQL.
 import os
 import subprocess
 
-from src import privileged
+from src import privileged, services
 from src.privileged import PrivilegeError
 from src.platform_info import mysql_service
 
@@ -59,29 +59,20 @@ class DBManager:
     @classmethod
     def start_mysql(cls) -> tuple[bool, str]:
         """Start MySQL-compatible service."""
-        try:
-            ok, out, err = privileged.run(["service", "--action", "start", "--unit", mysql_service()])
-        except PrivilegeError as exc:
-            return False, str(exc)
-        return ok, "MySQL started" if ok else (err or "systemctl start mysqld failed")
+        ok, msg = services.control("start", mysql_service())
+        return ok, "MySQL started" if ok else msg
 
     @classmethod
     def stop_mysql(cls) -> tuple[bool, str]:
         """Stop MySQL-compatible service."""
-        try:
-            ok, out, err = privileged.run(["service", "--action", "stop", "--unit", mysql_service()])
-        except PrivilegeError as exc:
-            return False, str(exc)
-        return ok, "MySQL stopped" if ok else (err or "systemctl stop mysqld failed")
+        ok, msg = services.control("stop", mysql_service())
+        return ok, "MySQL stopped" if ok else msg
 
     @classmethod
     def enable_mysql(cls) -> tuple[bool, str]:
         """Enable MySQL-compatible service on boot."""
-        try:
-            ok, out, err = privileged.run(["service", "--action", "enable", "--unit", mysql_service()])
-        except PrivilegeError as exc:
-            return False, str(exc)
-        return ok, "MySQL enabled on boot" if ok else (err or "systemctl enable mysqld failed")
+        ok, msg = services.control("enable", mysql_service())
+        return ok, "MySQL enabled on boot" if ok else msg
 
     @classmethod
     def set_mysql_root_password(cls, password: str) -> tuple[bool, str]:

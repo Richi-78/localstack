@@ -1,6 +1,8 @@
-# LocalStack - Local Web Development Environment Manager for Fedora
-# Core dependencies (minimal)
-pynput  # optional: for keyboard shortcuts
-
-# Note: tkinter is included with Python 3 on Fedora by default
-# If missing: sudo dnf install python3-tkinter
+# LocalStack - Local Web Development Environment Manager
+#
+# LocalStack uses only the Python standard library -- there are no
+# third-party dependencies.
+#
+# tkinter ships with Python on Fedora/Arch:
+#   Fedora: sudo dnf install python3-tkinter
+#   Arch:   sudo pacman -S tk

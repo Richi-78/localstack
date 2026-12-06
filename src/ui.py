@@ -15,6 +15,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 from src import privileged
+from src import services
 from src import theme
 from src.detector import SystemDetector, PackageStatus
 from src.installer import PackageInstaller
@@ -73,7 +74,9 @@ class LocalStackApp:
         self.theme.on_change(self._on_theme_change)
         self._bind_shortcuts()
         self._apply_tree_tags()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_quit)
         self._detect_system()
+        self.root.after(400, self._auto_start_stack)
 
     # ==================================================================
     # Shell: sidebar, page container, status bar
@@ -167,7 +170,7 @@ class LocalStackApp:
         ttk.Label(meta, text="v0.1.0", style="BrandSub.TLabel").pack(side="left")
         ttk.Button(
             meta, text="Quit", style="Link.TButton", takefocus=0,
-            command=self.root.quit,
+            command=self._on_quit,
         ).pack(side="right")
 
     def _paint_logo(self, canvas, p):
@@ -758,6 +761,12 @@ class LocalStackApp:
         self._secondary_button(
             actions, "\u21bb  Refresh", self._update_service_status
         ).pack(side="right")
+        self._secondary_button(
+            actions, "\u25b6  Start all", self._start_all
+        ).pack(side="right", padx=(8, 0))
+        self._secondary_button(
+            actions, "\u25fc  Stop all", self._stop_all
+        ).pack(side="right", padx=(8, 0))
 
         cards = ttk.Frame(page, style="App.TFrame")
         cards.grid(row=1, column=0, sticky="ew", pady=(18, 0))
@@ -781,12 +790,28 @@ class LocalStackApp:
             self._start_php, self._stop_php, self._restart_php, None,
         )
 
+        auto = ttk.Frame(page, style="App.TFrame")
+        auto.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        self.auto_start_var = tk.BooleanVar(value=services.get_auto_start())
+        self.auto_stop_var = tk.BooleanVar(value=services.get_auto_stop())
+        ttk.Checkbutton(
+            auto, text="Start the stack when LocalStack launches",
+            variable=self.auto_start_var,
+            command=lambda: services.set_auto_start(self.auto_start_var.get()),
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Checkbutton(
+            auto, text="Ask to stop the stack when LocalStack quits",
+            variable=self.auto_stop_var,
+            command=lambda: services.set_auto_stop(self.auto_stop_var.get()),
+        ).grid(row=1, column=0, sticky="w")
+
         ttk.Label(
             page,
-            text="Service changes need administrator rights \u2014 polkit will "
-                 "prompt for your password.",
+            text="Start/stop/restart run without a password once the one-time "
+                 "polkit rule is installed; everything else still prompts via "
+                 "polkit.",
             style="MutedApp.TLabel",
-        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ).grid(row=3, column=0, sticky="w", pady=(8, 0))
 
         self._screens["services"] = page
 
@@ -841,7 +866,7 @@ class LocalStackApp:
             "dashboard": "Ready",
             "create": "Fill in the details to create a project",
             "projects": "Select a project to see its folder",
-            "services": "Service changes need your password",
+            "services": "Start, stop or restart the stack services",
         }
         self._set_status(hints.get(key, "Ready"))
         if key == "create":
@@ -1514,14 +1539,9 @@ class LocalStackApp:
         self._run_service_action(DBManager.enable_mysql)
 
     def _php_action(self, verb, unit_label):
-        try:
-            ok, _out, err = privileged.run(
-                ["service", "--action", verb, "--unit", "php-fpm"]
-            )
-            message = f"{unit_label} {verb}ed" if ok else f"Failed: {err}"
-        except PrivilegeError as exc:
-            self._toast(str(exc), "error")
-            return
+        ok, message = services.control(verb, "php-fpm")
+        if not ok:
+            message = f"Failed: {message}"
         self._toast(message, "ok" if ok else "error")
         self._update_service_status()
 
@@ -1534,6 +1554,85 @@ class LocalStackApp:
     def _restart_php(self):
         self._php_action("stop", "PHP-FPM")
         self.root.after(1000, lambda: self._php_action("start", "PHP-FPM"))
+
+    # ==================================================================
+    # Stack session: start all / stop all, auto start/stop
+    # ==================================================================
+
+    def _start_all(self):
+        self._stack_action("start")
+
+    def _stop_all(self):
+        self._stack_action("stop")
+
+    def _stack_action(self, verb):
+        self._set_status(f"{verb.capitalize()}ing services\u2026")
+
+        def worker():
+            ok, msg = (services.start_stack() if verb == "start"
+                       else services.stop_stack())
+            self.root.after(0, lambda: (
+                self._toast(msg, "ok" if ok else "error"),
+                self._update_service_status(),
+            ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _auto_start_stack(self):
+        """Bring the stack up at launch, if the user wants that."""
+        if not services.get_auto_start():
+            return
+        pending = [u for u in services.installed_stack_units()
+                   if not services.unit_active(u)]
+        if not pending:
+            return
+
+        if not services.rule_installed():
+            if messagebox.askyesno(
+                "Passwordless service control",
+                "LocalStack can start Apache, PHP-FPM and MariaDB without "
+                "asking for your password every time.\n\n"
+                "It installs a small polkit rule that lets your user run "
+                "start/stop/restart/reload on the LocalStack services only.\n\n"
+                "Install it now?",
+            ):
+                ok, msg = services.install_rule()
+                if not ok:
+                    self._toast(msg, "error")
+            # Declined or failed: fall back to the helper, which prompts once.
+
+        self._set_status("Starting your web stack\u2026")
+
+        def worker():
+            ok, msg = services.start_stack()
+            self.root.after(0, lambda: (
+                self._toast(msg, "ok" if ok else "warn"),
+                self._update_service_status(),
+            ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_quit(self):
+        if services.get_auto_stop():
+            active = [u for u in services.installed_stack_units()
+                      if services.unit_active(u)]
+            if active:
+                listing = "\n".join(f"  \u2022 {u}.service" for u in active)
+                answer = messagebox.askyesnocancel(
+                    "Stop services?",
+                    "LocalStack can stop the services it started:\n\n"
+                    f"{listing}\n\n"
+                    "Yes: stop them, then quit\n"
+                    "No: quit, leave them running",
+                )
+                if answer is None:
+                    return
+                if answer:
+                    self._set_status("Stopping services\u2026")
+                    ok, msg = services.stop_stack()
+                    if not ok:
+                        self._toast(msg, "warn")
+        self.root.destroy()
 
     # ==================================================================
     # Utilities

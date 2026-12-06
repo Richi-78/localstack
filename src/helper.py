@@ -22,12 +22,12 @@ import tempfile
 try:
     from src.platform_info import (
         is_arch, mysql_service, apache_config_dir, apache_config_file, log_dir,
-        php_fpm_socket,
+        php_fpm_socket, php_conf_dir,
     )
 except ModuleNotFoundError:  # helper invoked directly by pkexec
     from platform_info import (
         is_arch, mysql_service, apache_config_dir, apache_config_file, log_dir,
-        php_fpm_socket,
+        php_fpm_socket, php_conf_dir,
     )
 
 # Only these units may be controlled. Anything else is rejected.
@@ -589,6 +589,51 @@ def cmd_remove_service_rule(args):
     return 0
 
 
+# PHP upload limits LocalStack applies globally, so projects can upload
+# large files without per-project .user.ini tweaks. post_max_size caps the
+# whole request body, so it must be >= upload_max_filesize.
+UPLOAD_MAX_FILESIZE = "100M"
+POST_MAX_SIZE = "100M"
+MAX_FILE_UPLOADS = "100"
+
+PHP_UPLOADS_FILE = "localstack-uploads.ini"
+PHP_UPLOADS_TEMPLATE = """; Upload limits configured by LocalStack.
+upload_max_filesize = {upload_max}
+post_max_size = {post_max}
+max_file_uploads = {max_files}
+"""
+
+
+def _configure_php_uploads():
+    """Write the upload-limits ini into PHP's scan dir and reload PHP-FPM."""
+    conf_dir = php_conf_dir()
+    os.makedirs(conf_dir, exist_ok=True)
+    # Same lesson as the polkit rules dir: enforce the standard mode so the
+    # file stays readable by the unprivileged web stack.
+    os.chmod(conf_dir, 0o755)
+    atomic_write(
+        os.path.join(conf_dir, PHP_UPLOADS_FILE),
+        PHP_UPLOADS_TEMPLATE.format(
+            upload_max=UPLOAD_MAX_FILESIZE,
+            post_max=POST_MAX_SIZE,
+            max_files=MAX_FILE_UPLOADS,
+        ),
+    )
+    # php-fpm reads the ini at start; reload so the change takes effect now.
+    r = subprocess.run(["systemctl", "is-active", "php-fpm"],
+                       capture_output=True, text=True)
+    if r.stdout.strip() == "active":
+        subprocess.run(["systemctl", "reload", "php-fpm"],
+                       capture_output=True, text=True)
+
+
+def cmd_configure_php_uploads(args):
+    _configure_php_uploads()
+    print(f"PHP upload limits set: {UPLOAD_MAX_FILESIZE} per file, "
+          f"{POST_MAX_SIZE} per request, {MAX_FILE_UPLOADS} files per upload")
+    return 0
+
+
 def _enable_arch_php_extensions():
     """Load installed split PHP modules; Arch packages do not enable them."""
     if not is_arch() or not shutil.which("php"):
@@ -623,6 +668,7 @@ def cmd_install_packages(args):
     if r.returncode != 0:
         fail(r.stderr.strip() or f"{command[0]} package installation failed")
     _enable_arch_php_extensions()
+    _configure_php_uploads()
     return 0
 
 
@@ -930,6 +976,9 @@ def build_parser():
     s = sub.add_parser("install-packages")
     s.add_argument("packages", nargs="+")
     s.set_defaults(func=cmd_install_packages)
+
+    s = sub.add_parser("configure-php-uploads")
+    s.set_defaults(func=cmd_configure_php_uploads)
 
     s = sub.add_parser("httpd-test")
     s.set_defaults(func=cmd_httpd_test)

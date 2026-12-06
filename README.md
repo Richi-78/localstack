@@ -205,6 +205,11 @@ A store left behind at
 Virtual host configs are created under `/etc/httpd/conf.d/` on Fedora and
 `/etc/httpd/conf/extra/` on Arch-family systems.
 
+PHP upload limits are set globally by LocalStack (`100M` per file, `100M` per
+request, `100` files per upload) in an ini snippet inside PHP's scan dir
+(`/etc/php/conf.d/localstack-uploads.ini` on Arch, `/etc/php.d/` on Fedora).
+Per-project overrides still work via `.user.ini`.
+
 ## Troubleshooting
 
 ### HTTP 500 on a project that works elsewhere
@@ -227,6 +232,16 @@ upload_max_filesize = 256M
 ```
 
 LocalStack scans for this when creating a vhost and warns you.
+
+### Upload too large / "The posted data was too large"
+
+LocalStack already raises the global limits to `100M` per file and `100` files
+per upload (`upload_max_filesize`, `post_max_size`, `max_file_uploads`).
+Remember that `post_max_size` caps the **whole request body**: uploading many
+large files in a single form needs it raised further, e.g. in
+`/etc/php/conf.d/localstack-uploads.ini` (Arch) or `/etc/php.d/` (Fedora),
+then `systemctl reload php-fpm`. A single project can override it with a
+`.user.ini` (`upload_max_filesize = 256M`).
 
 ### HTTP 403 "Server unable to read htaccess file"
 

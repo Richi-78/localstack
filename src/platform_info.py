@@ -36,6 +36,11 @@ def log_dir() -> str:
     return "/var/log/httpd"
 
 
+def php_conf_dir() -> str:
+    """Directory PHP scans for extra .ini files (Arch: conf.d, Fedora: php.d)."""
+    return "/etc/php/conf.d" if is_arch() else "/etc/php.d"
+
+
 def php_fpm_socket() -> str:
     candidates = (["/run/php-fpm/php-fpm.sock", "/run/php-fpm/www.sock"] if is_arch()
                   else ["/run/php-fpm/www.sock", "/var/run/php-fpm/www.sock"])
